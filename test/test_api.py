@@ -1,17 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from app.main import app, get_services
-
-
-@pytest.fixture
-def client():
-    """Give each API test its own in-memory service store."""
-    store: list[dict[str, str]] = []
-    app.dependency_overrides[get_services] = lambda: store
-    with TestClient(app) as test_client:
-        yield test_client
-    app.dependency_overrides.clear()
+from app.main import app
 
 
 def test_home(client):
@@ -239,18 +229,13 @@ def test_delete_missing_service_returns_404(client):
     assert response.json() == {"detail": "Service not found"}
 
 
-def test_api_tests_do_not_share_state():
-    first_store: list[dict[str, str]] = []
-    second_store: list[dict[str, str]] = []
-
-    app.dependency_overrides[get_services] = lambda: first_store
+def test_api_tests_do_not_share_state(repository_factory):
+    repository_factory()
     with TestClient(app) as first_client:
         first_client.post(
             "/services", json={"name": "api", "url": "https://api.example.com"}
         )
 
-    app.dependency_overrides[get_services] = lambda: second_store
+    repository_factory()
     with TestClient(app) as second_client:
         assert second_client.get("/services").json() == []
-
-    app.dependency_overrides.clear()

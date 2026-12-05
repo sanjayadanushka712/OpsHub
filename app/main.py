@@ -1,6 +1,6 @@
-from typing import Annotated, Literal
+from typing import Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
+from fastapi import FastAPI, HTTPException, Request, Response, status
 from pydantic import BaseModel
 
 from app.services import (
@@ -38,21 +38,6 @@ class HealthResponse(BaseModel):
     status: Literal["ok"]
 
 
-services: list[dict[str, str]] = []
-
-
-def get_services() -> list[dict[str, str]]:
-    """Return the service store.
-
-    Keeping this behind a dependency lets tests swap in an isolated store
-    instead of sharing the process-wide list between requests.
-    """
-    return services
-
-
-Services = Annotated[list[dict[str, str]], Depends(get_services)]
-
-
 def http_error_from(error: ValueError) -> HTTPException:
     """Translate service-layer errors into conventional HTTP responses."""
     message = str(error)
@@ -80,8 +65,8 @@ def health():
 
 
 @app.get("/services", response_model=list[ServiceResponse])
-def list_services(store: Services):
-    return get_all_services(store)
+def list_services():
+    return get_all_services()
 
 
 @app.post(
@@ -91,12 +76,11 @@ def list_services(store: Services):
 )
 def create_service(
     service: ServiceCreate,
-    store: Services,
     request: Request,
     response: Response,
 ):
     try:
-        created = register_service(service.name, service.url, store)
+        created = register_service(service.name, service.url)
     except ValueError as error:
         raise http_error_from(error) from error
 
@@ -107,8 +91,8 @@ def create_service(
 
 
 @app.get("/services/{name}", response_model=ServiceResponse)
-def read_service(name: str, store: Services):
-    service = get_service(name, store)
+def read_service(name: str):
+    service = get_service(name)
     if service is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -118,39 +102,37 @@ def read_service(name: str, store: Services):
 
 
 @app.put("/services/{name}", response_model=ServiceResponse)
-def edit_service(name: str, service: ServiceUpdate, store: Services):
+def edit_service(name: str, service: ServiceUpdate):
     # A missing resource is a 404 even when the payload would be invalid.
-    if get_service(name, store) is None:
+    if get_service(name) is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Service not found",
         )
 
     try:
-        return update_service(name, service.url, store)
+        return update_service(name, service.url)
     except ValueError as error:
         raise http_error_from(error) from error
 
 
 @app.patch("/services/{name}/status", response_model=ServiceResponse)
-def change_service_status(
-    name: str, payload: ServiceStatusUpdate, store: Services
-):
-    if get_service(name, store) is None:
+def change_service_status(name: str, payload: ServiceStatusUpdate):
+    if get_service(name) is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Service not found",
         )
 
     try:
-        return update_service_status(name, payload.status, store)
+        return update_service_status(name, payload.status)
     except ValueError as error:
         raise http_error_from(error) from error
 
 
 @app.delete("/services/{name}", status_code=status.HTTP_204_NO_CONTENT)
-def remove_service(name: str, store: Services):
+def remove_service(name: str):
     try:
-        delete_service(name, store)
+        delete_service(name)
     except ValueError as error:
         raise http_error_from(error) from error
