@@ -1,20 +1,58 @@
-import os
+from contextlib import AbstractContextManager
+from threading import Lock
 
 import psycopg
-from dotenv import load_dotenv
 from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
 
-# Load environment variables from the .env file
-load_dotenv()
+from app.config import get_settings
+
+_pool: ConnectionPool | None = None
+_pool_lock = Lock()
 
 
-def get_connection():
-    database_url = os.environ.get("DATABASE_URL")
+def get_pool() -> ConnectionPool:
+    """Return the shared connection pool, creating it on first use."""
+    global _pool
 
-    if not database_url:
-        raise RuntimeError("DATABASE_URL is not configured")
+    if _pool is not None:
+        return _pool
 
-    return psycopg.connect(
-        database_url,
-        row_factory=dict_row, # type: ignore
-    )
+    with _pool_lock:
+        if _pool is None:
+            settings = get_settings()
+            pool = ConnectionPool(
+                conninfo=settings.database_url,
+                min_size=settings.db_pool_min_size,
+                max_size=settings.db_pool_max_size,
+                kwargs={"row_factory": dict_row},
+                name="opshub",
+                open=False,
+            )
+            try:
+                pool.open(wait=True, timeout=settings.db_pool_timeout)
+            except Exception:
+                pool.close()
+                raise
+            _pool = pool
+
+    return _pool
+
+
+def get_connection() -> AbstractContextManager[psycopg.Connection]:
+    """Acquire a connection from the pool.
+
+    The returned context manager commits on success and rolls back on error,
+    then releases the connection back to the pool.
+    """
+    return get_pool().connection()
+
+
+def close_pool() -> None:
+    """Close the shared pool, if it has been created."""
+    global _pool
+
+    with _pool_lock:
+        if _pool is not None:
+            _pool.close()
+            _pool = None

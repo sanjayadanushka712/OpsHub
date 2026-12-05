@@ -1,7 +1,13 @@
+from contextlib import contextmanager
+
+import psycopg
 import pytest
 from fastapi.testclient import TestClient
+from psycopg.rows import dict_row
 
-from app import service_repository
+from app import database, service_repository
+from app.config import get_settings
+from app.exceptions import ServiceAlreadyExistsError
 from app.main import app
 
 
@@ -16,7 +22,7 @@ class FakeServiceRepository:
 
     def create_service(self, name, url):
         if self._find(name) is not None:
-            raise ValueError("Service already exists")
+            raise ServiceAlreadyExistsError("Service already exists")
 
         service = {"name": name, "url": url, "status": "unknown"}
         self.services.append(service)
@@ -93,3 +99,47 @@ def services(repository):
 def client(repository):
     with TestClient(app) as test_client:
         yield test_client
+
+
+@pytest.fixture
+def db_connection(monkeypatch):
+    """Run repository calls in one transaction that is rolled back per test.
+
+    The application's ``get_connection`` is replaced with a context manager
+    that reuses a single connection. Repository code therefore never commits,
+    and the fixture's final rollback discards every change made by the test.
+    """
+    settings = get_settings()
+    if not settings.test_database_url:
+        pytest.skip("TEST_DATABASE_URL is not configured")
+
+    try:
+        connection = psycopg.connect(
+            settings.test_database_url, row_factory=dict_row
+        )
+    except psycopg.OperationalError as error:
+        pytest.skip(f"Test database is not reachable: {error}")
+
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT to_regclass('public.services') AS services")
+        if cursor.fetchone()["services"] is None:
+            connection.close()
+            pytest.skip(
+                "Test database has no services table; run 'alembic upgrade head'"
+            )
+
+        # Start each test from a known, committed empty state.
+        cursor.execute("TRUNCATE services RESTART IDENTITY")
+    connection.commit()
+
+    @contextmanager
+    def shared_connection():
+        yield connection
+
+    monkeypatch.setattr(database, "get_connection", shared_connection)
+
+    try:
+        yield connection
+    finally:
+        connection.rollback()
+        connection.close()

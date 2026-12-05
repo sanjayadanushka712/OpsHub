@@ -1,6 +1,7 @@
 from psycopg.errors import UniqueViolation
 
-from app.database import get_connection
+from app import database
+from app.exceptions import ServiceAlreadyExistsError
 
 
 def get_all_services():
@@ -9,7 +10,7 @@ def get_all_services():
     Returns:
         list[dict]: A list of dictionaries, each representing a service.
     """
-    with get_connection() as conn, conn.cursor() as cur:
+    with database.get_connection() as conn, conn.cursor() as cur:
         cur.execute(
             """
             SELECT id, name, url, status, created_at
@@ -35,7 +36,7 @@ def create_service(name: str, url: str):
         ValueError: If a service with the same name already exists.
     """
     try:
-        with get_connection() as conn, conn.cursor() as cur:
+        with database.get_connection() as conn, conn.cursor() as cur:
             cur.execute(
                 """
                 INSERT INTO services (name, url)
@@ -47,7 +48,7 @@ def create_service(name: str, url: str):
 
             return cur.fetchone()
     except UniqueViolation as error:
-        raise ValueError("Service already exists") from error
+        raise ServiceAlreadyExistsError("Service already exists") from error
 
 
 def get_service(name: str):
@@ -59,7 +60,7 @@ def get_service(name: str):
     Returns:
         dict | None: The service's details if found, else None.
     """
-    with get_connection() as conn, conn.cursor() as cur:
+    with database.get_connection() as conn, conn.cursor() as cur:
         cur.execute(
             """
             SELECT id, name, url, status, created_at
@@ -82,7 +83,7 @@ def update_service_status(name: str, status: str):
     Returns:
         dict | None: The updated service's details, or None if not found.
     """
-    with get_connection() as conn, conn.cursor() as cur:
+    with database.get_connection() as conn, conn.cursor() as cur:
         cur.execute(
             """
             UPDATE services
@@ -106,7 +107,7 @@ def update_service(name: str, url: str):
     Returns:
         dict | None: The updated service's details, or None if not found.
     """
-    with get_connection() as conn, conn.cursor() as cur:
+    with database.get_connection() as conn, conn.cursor() as cur:
         cur.execute(
             """
             UPDATE services
@@ -129,7 +130,7 @@ def delete_service(name: str):
     Returns:
         dict | None: The deleted service's details, or None if not found.
     """
-    with get_connection() as conn, conn.cursor() as cur:
+    with database.get_connection() as conn, conn.cursor() as cur:
         cur.execute(
             """
             DELETE FROM services

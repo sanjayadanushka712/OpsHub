@@ -1,6 +1,11 @@
 from urllib.parse import urlparse
 
 from app import service_repository as repository
+from app.exceptions import (
+  ServiceAlreadyExistsError,
+  ServiceNotFoundError,
+  ServiceValidationError,
+)
 
 ALLOWED_STATUSES = {"unknown", "active", "offline"}
 
@@ -9,18 +14,18 @@ PUBLIC_FIELDS = ("name", "url", "status")
 
 def _clean_name(name):
   if not isinstance(name, str) or not name.strip():
-    raise ValueError("Invalid service name")
+    raise ServiceValidationError("Invalid service name")
   return name.strip()
 
 
 def _clean_url(url):
   if not isinstance(url, str) or not url.strip():
-    raise ValueError("Invalid service URL")
+    raise ServiceValidationError("Invalid service URL")
 
   clean_url = url.strip()
   result = urlparse(clean_url)
   if result.scheme not in ("http", "https") or not result.hostname:
-    raise ValueError("Invalid service URL")
+    raise ServiceValidationError("Invalid service URL")
   return clean_url
 
 
@@ -46,7 +51,7 @@ def register_service(name, url):
   clean_url = _clean_url(url)
 
   if repository.get_service(clean_name) is not None:
-    raise ValueError("Service already exists")
+    raise ServiceAlreadyExistsError("Service already exists")
 
   service = repository.create_service(clean_name, clean_url)
   return _to_public(service)
@@ -67,7 +72,7 @@ def get_all_services():
 
 def update_service_status(name, status):
   if not isinstance(status, str) or status not in ALLOWED_STATUSES:
-    raise ValueError("Invalid service status")
+    raise ServiceValidationError("Invalid service status")
 
   clean_name = _lookup_name(name)
   service = (
@@ -76,7 +81,7 @@ def update_service_status(name, status):
     else None
   )
   if service is None:
-    raise ValueError("Service not found")
+    raise ServiceNotFoundError("Service not found")
   return _to_public(service)
 
 
@@ -86,7 +91,7 @@ def update_service(name, url):
 
   service = repository.update_service(clean_name, clean_url)
   if service is None:
-    raise ValueError("Service not found")
+    raise ServiceNotFoundError("Service not found")
   return _to_public(service)
 
 
@@ -96,5 +101,5 @@ def delete_service(name):
     repository.delete_service(clean_name) if clean_name else None
   )
   if service is None:
-    raise ValueError("Service not found")
+    raise ServiceNotFoundError("Service not found")
   return _to_public(service)

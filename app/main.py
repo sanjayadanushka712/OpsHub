@@ -1,8 +1,15 @@
+from contextlib import asynccontextmanager
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request, Response, status
 from pydantic import BaseModel
 
+from app.database import close_pool
+from app.exceptions import (
+    ServiceAlreadyExistsError,
+    ServiceError,
+    ServiceNotFoundError,
+)
 from app.services import (
     delete_service,
     get_all_services,
@@ -12,7 +19,14 @@ from app.services import (
     update_service_status,
 )
 
-app = FastAPI(title="OpsHub API", version="1.0.0")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    yield
+    close_pool()
+
+
+app = FastAPI(title="OpsHub API", version="1.0.0", lifespan=lifespan)
 
 
 class ServiceCreate(BaseModel):
@@ -38,19 +52,15 @@ class HealthResponse(BaseModel):
     status: Literal["ok"]
 
 
-def http_error_from(error: ValueError) -> HTTPException:
+def http_error_from(error: ServiceError) -> HTTPException:
     """Translate service-layer errors into conventional HTTP responses."""
-    message = str(error)
-    status_by_message = {
-        "Service already exists": status.HTTP_409_CONFLICT,
-        "Service not found": status.HTTP_404_NOT_FOUND,
-        "Invalid service name": status.HTTP_400_BAD_REQUEST,
-        "Invalid service URL": status.HTTP_400_BAD_REQUEST,
-        "Invalid service status": status.HTTP_400_BAD_REQUEST,
+    status_by_type = {
+        ServiceAlreadyExistsError: status.HTTP_409_CONFLICT,
+        ServiceNotFoundError: status.HTTP_404_NOT_FOUND,
     }
     return HTTPException(
-        status_code=status_by_message.get(message, status.HTTP_400_BAD_REQUEST),
-        detail=message,
+        status_code=status_by_type.get(type(error), status.HTTP_400_BAD_REQUEST),
+        detail=str(error),
     )
 
 
@@ -81,7 +91,7 @@ def create_service(
 ):
     try:
         created = register_service(service.name, service.url)
-    except ValueError as error:
+    except ServiceError as error:
         raise http_error_from(error) from error
 
     response.headers["Location"] = str(
@@ -112,7 +122,7 @@ def edit_service(name: str, service: ServiceUpdate):
 
     try:
         return update_service(name, service.url)
-    except ValueError as error:
+    except ServiceError as error:
         raise http_error_from(error) from error
 
 
@@ -126,7 +136,7 @@ def change_service_status(name: str, payload: ServiceStatusUpdate):
 
     try:
         return update_service_status(name, payload.status)
-    except ValueError as error:
+    except ServiceError as error:
         raise http_error_from(error) from error
 
 
@@ -134,5 +144,5 @@ def change_service_status(name: str, payload: ServiceStatusUpdate):
 def remove_service(name: str):
     try:
         delete_service(name)
-    except ValueError as error:
+    except ServiceError as error:
         raise http_error_from(error) from error
